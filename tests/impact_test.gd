@@ -34,6 +34,9 @@ func _initialize() -> void:
 	p1.controller = player
 	p2.controller = defender
 	_reset()
+	_check_locomotion()
+
+	_reset()
 	_press(player, InputBuffer.LP)
 	_step(18)
 	_check("Light deals damage and builds stun on the defender", p2.health < p2.data.max_health and p2.meter > 0 and p1.meter == 0)
@@ -108,6 +111,31 @@ func _initialize() -> void:
 	_check("Cross grabs on its own", p2.state == Fighter.State.THROWN)
 	print("%d Impact failure(s)" % failures)
 	quit(int(failures > 0))
+
+
+func _check_locomotion() -> void:
+	_step(Fighter.DOUBLE_TAP_WINDOW + 1)
+	player.direction = 6
+	_step()
+	var advance: Array = p1._animation_request(true)
+	player.direction = 4
+	_step()
+	var retreat: Array = p1._animation_request(true)
+	_check("Advance and retreat use separate FS4 strides",
+		advance[0] == &"frank/walk_guard" and retreat[0] == &"frank/walk_back")
+	_check("Advance and retreat have authored stride speeds",
+		p1.data.frank_animations.get_animation(&"walk_guard").has_meta(&"stride_speed")
+		and p1.data.frank_animations.get_animation(&"walk_back").has_meta(&"stride_speed"))
+
+	_reset()
+	player.direction = 2
+	_press(player, InputBuffer.SIDESTEP)
+	var toward: StringName = p1._animation_request(true)[0]
+	_reset()
+	_press(player, InputBuffer.SIDESTEP)
+	var away: StringName = p1._animation_request(true)[0]
+	_check("Inward and outward sidesteps use opposite step clips",
+		[toward, away].has(&"frank/sidestep_left") and [toward, away].has(&"frank/sidestep_right"))
 
 
 func _reset() -> void:

@@ -413,7 +413,7 @@ func tick() -> void:
 				_landing_frames = LANDING_FRAMES
 				_return_to_neutral()
 		State.DASH:
-			if state_frame <= DASH_SPECIAL_CANCEL and _try_special(false):
+			if not crush_move and state_frame <= DASH_SPECIAL_CANCEL and _try_special(false):
 				_apply_motion()
 				return
 			velocity = forward * data.dash_speed * _burst_curve(DASH_FRAMES)
@@ -1363,10 +1363,14 @@ func _animation_request(frozen: bool) -> Array:
 	var t := f * DT
 	match state:
 		State.WALK_FWD:
+			if data.frank_animations:
+				return _walk_animation(&"walk_guard", data.walk_speed)
 			return [&"fight/walk_guard", -1.0, data.walk_speed / 1.5]
 		State.WALK_BACK:
+			if velocity.is_zero_approx():
+				return [&"fight/guard", -1.0, 1.0]
 			if data.frank_animations:
-				return [&"frank/walk_back", -1.0, data.back_walk_speed / 1.5]
+				return _walk_animation(&"walk_back", data.back_walk_speed)
 			return [&"fight/walk_guard", -1.0, -data.back_walk_speed / 1.5]
 		State.CROUCH:
 			return [&"fight/crouch_guard", -1.0, 1.0]
@@ -1376,14 +1380,20 @@ func _animation_request(frozen: bool) -> Array:
 			return [&"ual1/Jump_Start", 0.15 + t, 1.0]
 		State.LANDING:
 			return [&"ual1/Jump_Land", 0.05 + t, 1.0]
-		State.DASH, State.SIDESTEP:
+		State.DASH:
 			if data.frank_animations:
-				var clip := &"frank/dash" if state == State.DASH else &"frank/sidestep"
-				return [clip, t, 1.0]
+				return _burst_animation(&"frank/dash", f, DASH_FRAMES)
+			return [&"fight/walk_guard", -1.0, 2.5]
+		State.SIDESTEP:
+			if data.frank_animations:
+				var clip := &"frank/sidestep_right" if sidestep_dir.dot(basis.x) > 0.0 else &"frank/sidestep_left"
+				if not data.frank_animations.has_animation(String(clip).get_file()):
+					clip = &"frank/sidestep"
+				return _burst_animation(clip, f, SIDESTEP_FRAMES)
 			return [&"fight/walk_guard", -1.0, 2.5]
 		State.BACKDASH:
 			if data.frank_animations:
-				return [&"frank/backdash", t, 1.0]
+				return _burst_animation(&"frank/backdash", f, BACKDASH_FRAMES)
 			return [&"fight/walk_guard", -1.0, -2.5]
 		State.ATTACK:
 			return [current_move.animation, _attack_clip_time(f), 1.0]
@@ -1419,6 +1429,18 @@ func _animation_request(frozen: bool) -> Array:
 	if victory:
 		return [&"ual2/Idle_FoldArms", -1.0, 1.0]
 	return [&"fight/guard", -1.0, 1.0]
+
+
+## Match playback to the speed of the fighter by using the authored stride distance.
+func _walk_animation(clip: StringName, move_speed: float) -> Array:
+	var animation := data.frank_animations.get_animation(clip)
+	var stride_speed := float(animation.get_meta(&"stride_speed", move_speed / data.model_scale))
+	return [StringName("frank/" + clip), -1.0, move_speed / maxf(stride_speed * data.model_scale, 0.1)]
+
+
+## Run the full step over the simulation's movement window, including the recovery pose.
+func _burst_animation(clip: StringName, frame: float, duration: int) -> Array:
+	return [clip, model.clip_length(clip) * clampf(frame / duration, 0.0, 1.0), 1.0]
 
 
 ## Maps the move's frame onto clip time: startup covers [0, impact], so the strike lands
