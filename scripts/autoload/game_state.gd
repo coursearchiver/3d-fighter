@@ -41,6 +41,7 @@ var roster: Array[CharacterData] = []
 ## training dummy (see scripts/training/training_mode.gd). ARCADE: a ladder of CPU
 ## opponents (see `arcade`). DEMO: two CPU fighters with no end (start_demo).
 var mode: Mode = Mode.VS_CPU
+var impact_rules := false
 var player_character: CharacterData
 ## P2's character (the CPU in VS_CPU mode, the second player in VERSUS).
 var p2_character: CharacterData

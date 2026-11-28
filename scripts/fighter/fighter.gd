@@ -127,8 +127,9 @@ const MULTI_HIT_KNOCKBACK := 0.6
 
 const BUFFER_WINDOW := 6 # ticks an attack press stays buffered
 const DOUBLE_TAP_WINDOW := 14
-## Checked heaviest first so a mash of several buttons picks the stronger move.
+const CRUSH_PRESSURE := 300
 const SPIRIT_COST := int(MAX_METER * 0.5)
+## Checked heaviest first so a mash of several buttons picks the stronger move.
 const ATTACK_BUTTONS := [InputBuffer.HK, InputBuffer.HP, InputBuffer.LK, InputBuffer.LP]
 const NEUTRAL_STATES := [State.IDLE, State.WALK_FWD, State.WALK_BACK, State.CROUCH]
 const BLOCKING_STATES := [State.IDLE, State.WALK_FWD, State.WALK_BACK, State.CROUCH, State.BLOCKSTUN]
@@ -185,6 +186,8 @@ var move_has_hit := false
 var hits_landed := 0
 var next_hit_frame := 0
 var meter := 0
+var crush_move: MoveData
+var pressure_delay := 0
 var focus := 0
 var move_focus := 0 # focus level the current move started with
 ## The edge already splatted (or bounced) this fighter in the current combo.
@@ -269,9 +272,31 @@ func _ready() -> void:
 		visual.visible = false
 
 
+func enable_impact_rules() -> void:
+	crush_move = MoveData.new()
+	crush_move.name = "Crush"
+	var heavy := _move_for_input("HP")
+	crush_move.animation = heavy.animation if heavy else &"fight/throw"
+	crush_move.animation_impact = heavy.animation_impact if heavy else 0.3
+	crush_move.startup = 23
+	crush_move.active = 5
+	crush_move.recovery = 30
+	crush_move.hitstop = 9
+	crush_move.damage = 45
+	crush_move.hitbox_offset = Vector3(0, 1.08, -1.01)
+	crush_move.hitbox_radius = 0.32
+	crush_move.lunge = 2.8
+	crush_move.knockback = Vector2(3.6, 1.4)
+	crush_move.knockdown = true
+
+
 ## Restores a fresh round state. Everything that affects the simulation is reset here,
 ## so a round with the same inputs always plays out the same way.
 func reset_to(spawn_position: Vector3) -> void:
+	if crush_move:
+		pressure_delay = 0
+		add_meter(-MAX_METER)
+		end_intro()
 	position = spawn_position
 	velocity = Vector3.ZERO
 	health = data.max_health
@@ -441,7 +466,7 @@ func tick() -> void:
 func _tick_neutral() -> void:
 	face_opponent()
 	if _throw_pressed():
-		if not data.fe0_controls:
+		if not data.fe0_controls and not crush_move:
 			input.consume(InputBuffer.LP)
 		input.consume(InputBuffer.LK)
 		velocity = Vector3.ZERO
@@ -452,14 +477,14 @@ func _tick_neutral() -> void:
 		return
 	if input.pressed_within(InputBuffer.SIDESTEP, BUFFER_WINDOW):
 		input.consume(InputBuffer.SIDESTEP)
-		if data.fe0_controls:
+		if data.fe0_controls and not crush_move:
 			if focus == 0 and meter >= SPIRIT_COST:
 				add_meter(-SPIRIT_COST)
 				_set_focus(1)
 		else:
 			_start_sidestep(input.dir() <= 3)
 			return
-	if data.fe0_controls and input.double_tapped(2, DOUBLE_TAP_WINDOW):
+	if (crush_move or data.fe0_controls) and input.double_tapped(2, DOUBLE_TAP_WINDOW):
 		_start_sidestep(true)
 		return
 	if input.double_tapped(6, DOUBLE_TAP_WINDOW):
@@ -562,10 +587,16 @@ func _try_attack(cancel_only: bool) -> bool:
 	if not any_press:
 		return false
 	var airborne := state == State.JUMP
-	if not airborne and _try_special(cancel_only):
+	if crush_move and not airborne and not cancel_only and input.pressed_within(InputBuffer.HK, BUFFER_WINDOW):
+		input.consume(InputBuffer.HK)
+		_start_move(crush_move, false)
+		return true
+	if not crush_move and not airborne and _try_special(cancel_only):
 		return true
 	var dir := input.dir()
 	for button: int in ATTACK_BUTTONS:
+		if crush_move and button in [InputBuffer.HK, InputBuffer.LK]:
+			continue
 		if not input.pressed_within(button, BUFFER_WINDOW):
 			continue
 		var move := _find_move(button, dir, airborne)
@@ -918,6 +949,25 @@ func has_armor() -> bool:
 			and state_frame <= current_move.startup
 
 
+## The choice phase owns timing and damage. Existing animation playback handles the pose.
+func start_finisher_pose(clip: StringName) -> void:
+	current_move = null
+	velocity = Vector3.ZERO
+	hitstop = 0
+	_set_state(State.IDLE)
+	start_intro(clip)
+
+
+func take_finisher(attacker: Fighter, damage: int) -> void:
+	_take_damage(damage)
+	_flash_color = Color.WHITE
+	if health == 0:
+		_knock_out(attacker.forward)
+	else:
+		velocity = attacker.forward * 3.6 + Vector3.UP * 2.2
+		_set_state(State.AIR_HIT)
+
+
 func _take_damage(amount: int) -> void:
 	health = maxi(health - amount, 1 if immortal else 0)
 	health_changed.emit(health, data.max_health)
@@ -1074,7 +1124,11 @@ func _tick_throw() -> void:
 func _release_from_throw(attacker: Fighter) -> void:
 	var push_dir := attacker.forward
 	var grab := attacker.grab_move
-	_take_damage(grab.damage if grab else attacker.data.throw_damage)
+	var damage := grab.damage if grab else attacker.data.throw_damage
+	_take_damage(damage)
+	if crush_move:
+		pressure_delay = 120
+		add_meter(damage * 2)
 	throw_impact.emit(self)
 	_set_combo(1)
 	_flash_color = Color.WHITE
@@ -1092,7 +1146,7 @@ func _release_from_throw(attacker: Fighter) -> void:
 
 
 func _throw_pressed() -> bool:
-	if data.fe0_controls:
+	if crush_move or data.fe0_controls:
 		return input.pressed_within(InputBuffer.LK, THROW_INPUT_WINDOW)
 	return input.pressed_within(InputBuffer.LP, THROW_INPUT_WINDOW) \
 			and input.pressed_within(InputBuffer.LK, THROW_INPUT_WINDOW)

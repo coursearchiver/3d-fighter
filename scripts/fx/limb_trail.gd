@@ -17,6 +17,7 @@ const HEAVY_HITSTOP := 8 # normals with at least this much hitstop get a trail
 const SUPER_COLOR := Color(1.0, 0.82, 0.3) # supers and their finishers (FightFx's gold)
 ## [bone, ribbon width (m)]: fists, then the balls of the feet.
 const LIMBS := [["hand_l", 0.1], ["hand_r", 0.1], ["ball_l", 0.13], ["ball_r", 0.13]]
+const HUMANOID_LIMBS := [&"LeftHand", &"RightHand", &"LeftToes", &"RightToes"]
 const MIN_STEP := 0.004 # a sample closer than this to the last one isn't added
 
 var fighter: Fighter
@@ -43,8 +44,13 @@ func _init(owner_fighter: Fighter, trail_color: Color) -> void:
 	material_override = material
 	_skeleton = fighter.model.skeleton if fighter.model else null
 	if _skeleton:
-		for limb: Array in LIMBS:
-			_bones.append(_skeleton.find_bone(limb[0]))
+		for i in LIMBS.size():
+			var bone := _skeleton.find_bone(LIMBS[i][0])
+			if bone < 0:
+				bone = _skeleton.find_bone(HUMANOID_LIMBS[i])
+			_bones.append(bone)
+		if _bones.all(func(bone: int) -> bool: return bone < 0):
+			_skeleton = null
 
 
 ## True if `move` gets a trail: a strike (not a projectile, grab or stance) that's heavy,
@@ -69,6 +75,8 @@ func update(delta: float) -> void:
 		var nearest := 0
 		var best := INF
 		for i in _bones.size():
+			if _bones[i] < 0:
+				continue
 			var d := (skeleton_xform * _skeleton.get_bone_global_pose(_bones[i]).origin).distance_to(hitbox)
 			if d < best:
 				best = d

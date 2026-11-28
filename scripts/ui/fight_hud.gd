@@ -146,6 +146,8 @@ func setup(p1: Fighter, p2: Fighter, rounds_to_win: int, p2_tag: String = "CPU")
 	mono.font_names = PackedStringArray(["Consolas", "DejaVu Sans Mono", "Menlo", "monospace"])
 	move_list_label.add_theme_font_override("font", mono)
 	move_list_label.text = _move_list_text(p1.data)
+	if p1.crush_move:
+		move_list_label.text = "IMPACT RULES\n\n□ / X   Light        △ / Y   Heavy\n× / A   Grab         ○ / B   Crush\n\nHold back to guard. Down-back guards low.\nBuild the opponent's stun with clean hits or throws.\nLand Crush at 30% stun or more to open finishers.\nChoose □ Quick, △ Power, or ○ Max as they unlock.\nThe defender can match the button to reduce damage."
 	for label in [p1_combo, p2_combo, p1_note, p2_note, center_label, sub_label]:
 		label.text = ""
 
@@ -441,7 +443,9 @@ func _bind_meter(fighter: Fighter, side: int) -> void:
 		var full := current >= maximum
 		(bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color = METER_FULL_COLOR if full else METER_COLOR
 		var text := "SUPER  ★ READY" if full else "SUPER"
-		if fighter.data.fe0_controls:
+		if fighter.crush_move:
+			text = "STUN   •   CRUSH READY" if current >= Fighter.CRUSH_PRESSURE else "STUN"
+		elif fighter.data.fe0_controls:
 			text = "SPECIAL  ★ READY" if full else "SPECIAL"
 			if fighter.focus > 0:
 				text += "    SPIRIT ACTIVE"

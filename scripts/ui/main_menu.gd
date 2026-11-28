@@ -19,6 +19,7 @@ const REPLAYS_SCENE := "res://scenes/replays.tscn"
 
 const LOGO := "res://assets/ui/logo.png" # the brush title, from tools/build_logo.py
 const LOGO_SIZE := Vector2(900, 167)
+static var impact_selected := true
 
 
 ## Swaps the text title for the brush logo, like the title screen's (the label stays as a
@@ -44,6 +45,11 @@ func _ready() -> void:
 	arcade_button.pressed.connect(_start.bind(GameState.Mode.ARCADE))
 	versus_button.pressed.connect(_start.bind(GameState.Mode.VERSUS))
 	training_button.pressed.connect(_start.bind(GameState.Mode.TRAINING))
+	var rules_button: Button = %CombatRulesButton
+	rules_button.text = "Combat: Impact" if impact_selected else "Combat: Classic"
+	rules_button.pressed.connect(func() -> void:
+		impact_selected = not impact_selected
+		rules_button.text = "Combat: Impact" if impact_selected else "Combat: Classic")
 	# Demo: two CPU fighters on a random stage until a button is pressed.
 	var demo_button := training_button.duplicate(0) as Button
 	demo_button.name = "DemoButton"
@@ -159,6 +165,7 @@ func _add_wallpaper() -> void:
 
 
 func _start(mode: GameState.Mode) -> void:
+	GameState.impact_rules = impact_selected and mode in [GameState.Mode.VS_CPU, GameState.Mode.VERSUS]
 	GameState.mode = mode
 	get_tree().change_scene_to_file(CHARACTER_SELECT_SCENE)
 

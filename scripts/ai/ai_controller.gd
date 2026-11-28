@@ -155,6 +155,7 @@ var _block_level: MoveData.HitLevel = MoveData.HitLevel.MID
 ## Projectile already rolled for (instance id) and whether to jump it.
 var _rolled_projectile := 0
 var _fe0_controls := false
+var _impact_rules := false
 var _moves: Dictionary = {} # input string -> MoveData, filled by attach()
 ## The attached character's personality (DEFAULT_PERSONALITY until attach()).
 var personality: Dictionary = DEFAULT_PERSONALITY
@@ -249,6 +250,9 @@ func _choose_input(fighter: Fighter) -> int:
 		return _next_plan_input()
 
 	if fighter.is_actionable() and _tick % decision_interval == 0:
+		if _impact_rules and fighter.opponent.meter >= Fighter.CRUSH_PRESSURE \
+				and dist <= reach(fighter.crush_move) and fighter.opponent.is_throwable():
+			return InputBuffer.pack(InputBuffer.NEUTRAL, HK)
 		_decide(fighter, seen, dist)
 	elif fighter.is_actionable():
 		_react(fighter, seen, dist) # punishes/anti-airs/juggles don't wait for the interval
@@ -568,6 +572,10 @@ func _pick(options: Array) -> Callable:
 # --- Plans -----------------------------------------------------------------------
 
 func _queue_press(button: int, dir: int = 5) -> void:
+	if _impact_rules:
+		match button:
+			LK: button = LP
+			HK: button = HP
 	_plan.append([dir, button, 1])
 	_plan.append([dir, 0, 2])
 
@@ -758,7 +766,7 @@ func _queue_pressure(dist: float) -> void:
 
 
 func _queue_throw() -> void:
-	_plan.append([5, LK if _fe0_controls else LP | LK, 1])
+	_plan.append([5, LK if _fe0_controls or _impact_rules else LP | LK, 1])
 	_plan.append([5, 0, 2])
 
 
@@ -793,8 +801,11 @@ func _move(input: String) -> MoveData:
 ## Called once the fighter is known, to index its moves.
 func attach(fighter: Fighter) -> void:
 	_fe0_controls = fighter.data.fe0_controls
+	_impact_rules = fighter.crush_move != null
 	_moves.clear()
 	for move in fighter.data.moves:
+		if _impact_rules and (not move.input.right(2) in ["LP", "HP"] or move.is_special() or move.meter_cost > 0):
+			continue
 		_moves[move.input] = move
 	personality = PERSONALITIES.get(fighter.data.id, DEFAULT_PERSONALITY)
 	_apply_profile()

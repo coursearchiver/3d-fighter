@@ -41,8 +41,20 @@ const VICTORY_RESULT_TICKS := 220
 const CORNER_PUSHBACK := 0.8
 ## Super flash: everything but input reading stops for this long.
 const SUPER_FREEZE_TICKS := 45
+const FINISHER_BUTTONS := [InputBuffer.LP, InputBuffer.HP, InputBuffer.HK]
+const FINISHER_PRESSURE := [300, 575, 850]
+const FINISHER_DAMAGE := [150, 250, 380]
+const FINISHER_NAMES := ["QUICK FINISHER", "POWER FINISHER", "MAX FINISHER"]
+const FINISHER_WINDUP := 23
 ## Per-tick slerp factor for the logical view direction following the fight axis.
 const VIEW_FOLLOW := 0.08
+
+var impact_rules := false
+var _finisher_lead: Fighter
+var _finisher_ticks := 0
+var _finisher_choice := -1
+var _guard_choice := -1
+var _finisher_windup := 0
 
 var stage: Stage
 var fighters: Array[Fighter] = []
@@ -115,6 +127,10 @@ func _ready() -> void:
 	# Mirror match: P2 wears the alternate look so the two fighters can be told apart.
 	var mirror := GameState.p2_character == GameState.player_character
 	var p2 := _spawn_fighter(GameState.p2_character, p2_controller, mirror)
+	impact_rules = GameState.impact_rules and GameState.mode in [GameState.Mode.VS_CPU, GameState.Mode.VERSUS]
+	if impact_rules:
+		p1.enable_impact_rules()
+		p2.enable_impact_rules()
 	ai.attach(p2)
 	p1.opponent = p2
 	p2.opponent = p1
@@ -236,7 +252,7 @@ func is_replay() -> bool:
 
 ## Offline matches that are saved as replays.
 func records_replays() -> bool:
-	return ReplayRecorder.enabled and GameState.mode in [GameState.Mode.VS_CPU, GameState.Mode.VERSUS, GameState.Mode.ARCADE]
+	return not impact_rules and ReplayRecorder.enabled and GameState.mode in [GameState.Mode.VS_CPU, GameState.Mode.VERSUS, GameState.Mode.ARCADE]
 
 
 ## P2 starts every round with a full meter: the Arcade boss (and its replays).
@@ -498,6 +514,8 @@ func _go_to(scene: String) -> void:
 
 
 func _reset_round() -> void:
+	_finisher_lead = null
+	_finisher_windup = 0
 	ai.reset()
 	_set_freeze(0)
 	fighters[0].reset_to(stage.p1_spawn.global_position)
@@ -540,6 +558,10 @@ func step() -> void:
 	_update_view()
 	for fighter in fighters:
 		fighter.read_input()
+	if _finisher_lead:
+		_tick_finisher()
+		ticked.emit()
+		return
 	if freeze_ticks > 0:
 		# Super flash: inputs keep buffering, nothing else moves (timer included).
 		_set_freeze(freeze_ticks - 1)
@@ -547,11 +569,17 @@ func step() -> void:
 		return
 	for fighter in fighters:
 		fighter.tick()
+		if impact_rules and phase == Phase.FIGHT:
+			if fighter.pressure_delay > 0:
+				fighter.pressure_delay -= 1
+			elif fighter.meter > 0:
+				fighter.add_meter(-2)
 	_tick_projectiles()
 	_resolve_pushboxes()
 	_resolve_throws()
 	_resolve_hits()
-	_tick_round()
+	if not _finisher_lead:
+		_tick_round()
 	ticked.emit()
 
 
@@ -674,6 +702,7 @@ func _resolve_hits() -> void:
 	# Capture each attacker's move now: in a trade, applying the first hit clears the
 	# other fighter's current_move before its own hit is applied.
 	var connecting: Array[Array] = []
+	var crush_attacker: Fighter
 	for attacker in fighters:
 		var hitbox := attacker.get_active_hitbox()
 		if not hitbox.is_empty() and attacker.opponent.overlaps_hurtbox(hitbox.center, hitbox.radius):
@@ -703,6 +732,9 @@ func _resolve_hits() -> void:
 			# the wall takes it, and the attacker stays close enough to follow up.
 			if defender.is_pinned_against_bounds(attacker.forward) and attacker.position.y <= 0.0 and not defender.will_splat():
 				attacker.velocity -= attacker.forward * move.knockback.x * CORNER_PUSHBACK
+		if impact_rules and not crush_attacker and move == attacker.crush_move \
+				and defender.meter >= Fighter.CRUSH_PRESSURE and result in [Fighter.HitResult.HIT, Fighter.HitResult.COUNTER]:
+			crush_attacker = attacker
 		_award_meter(attacker, defender, move, result, health_before - defender.health)
 		if result == Fighter.HitResult.COUNTER and not resimulating:
 			hud.note(fighters.find(attacker), "COUNTER")
@@ -710,6 +742,8 @@ func _resolve_hits() -> void:
 			hud.note(fighters.find(defender), "ARMOR")
 		last_hit_point = hit[2]
 		hit_landed.emit(attacker, defender, move, result)
+	if crush_attacker:
+		_start_finisher_window(crush_attacker)
 
 
 ## `reverser`'s stance caught `attacker`'s strike: the strike never lands and the reverser
@@ -725,7 +759,104 @@ func _reverse(reverser: Fighter, attacker: Fighter, point: Vector3) -> void:
 
 
 ## Both sides build meter from an exchange; supers don't refund meter.
+func _start_finisher_window(attacker: Fighter) -> void:
+	if phase != Phase.FIGHT or not _knocked_out.is_empty() or attacker.health == 0 or attacker.opponent.health == 0:
+		return
+	_finisher_lead = attacker
+	_finisher_choice = -1
+	_guard_choice = -1
+	_finisher_ticks = 72 + int(attacker.opponent.meter * 0.08)
+	for fighter in fighters:
+		fighter.frozen = true
+		var last := fighter.input.current()
+		fighter.input = InputBuffer.new()
+		fighter.input.push(last)
+	var options := "□ Quick"
+	if attacker.opponent.meter >= FINISHER_PRESSURE[1]:
+		options += "   △ Power"
+	if attacker.opponent.meter >= FINISHER_PRESSURE[2]:
+		options += "   ○ Max"
+	hud.announce("P%d FINISHER" % (fighters.find(attacker) + 1),
+		"%s   •   Defender: match to guard" % options, true)
+
+
+func _tick_finisher() -> void:
+	var attacker := _finisher_lead
+	var defender := attacker.opponent
+	if _finisher_windup > 0:
+		_finisher_windup -= 1
+		if _finisher_windup == 0:
+			var damage: int = FINISHER_DAMAGE[_finisher_choice]
+			var guarded := _finisher_choice == _guard_choice
+			defender.take_finisher(attacker, int(damage * 0.3) if guarded else damage)
+			last_hit_point = defender.global_position + Vector3.UP
+			var result := Fighter.HitResult.BLOCKED if guarded else Fighter.HitResult.HIT
+			hit_landed.emit(attacker, defender, attacker.crush_move, result)
+			hud.note(fighters.find(defender), "GUARDED" if guarded else "FINISHER HIT")
+			_close_finisher()
+			if not _knocked_out.is_empty():
+				_tick_round()
+		return
+	_finisher_ticks -= 1
+	var ai_attacker := attacker.controller is AIController
+	var ai_defender := defender.controller is AIController
+	var top_tier := 0
+	for tier in FINISHER_BUTTONS.size():
+		var button: int = FINISHER_BUTTONS[tier]
+		if defender.meter >= FINISHER_PRESSURE[tier]:
+			top_tier = tier
+			if _finisher_choice < 0 and not ai_attacker and attacker.input.pressed(button):
+				_finisher_choice = tier
+			if _guard_choice < 0 and not ai_defender and defender.input.pressed(button):
+				_guard_choice = tier
+	if _finisher_ticks <= 36:
+		if ai_attacker and _finisher_choice < 0:
+			_finisher_choice = top_tier
+		if ai_defender and _guard_choice < 0:
+			# The CPU guesses from all three buttons, leaving openings even at low stun.
+			_guard_choice = _cosmetic_rng.randi_range(0, FINISHER_BUTTONS.size() - 1)
+	if (_finisher_choice < 0 or _guard_choice < 0) and _finisher_ticks > 0:
+		var seconds := float(_finisher_ticks) / TICKS_PER_SECOND
+		var prompt := "Choose a finisher" if _finisher_choice < 0 else "Finisher locked"
+		hud.center_label.text = "P%d  %s  %.1fs" % [fighters.find(attacker) + 1, prompt, seconds]
+		return
+	if _finisher_choice < 0:
+		defender.add_meter(-Fighter.CRUSH_PRESSURE)
+		_close_finisher()
+		return
+	var command: String = ["LP", "HP", "6HP"][_finisher_choice]
+	var move := attacker._move_for_input(command)
+	var clip := move.animation if move else attacker.crush_move.animation
+	attacker.start_finisher_pose(clip)
+	attacker.frozen = false
+	_finisher_windup = FINISHER_WINDUP
+	defender.add_meter(-Fighter.MAX_METER)
+	hud.announce(FINISHER_NAMES[_finisher_choice], "", true)
+	hud.super_flash(fighters.find(attacker), FINISHER_NAMES[_finisher_choice])
+	super_flash.emit(attacker, move if move else attacker.crush_move)
+	camera.start_super(attacker)
+
+
+func _close_finisher() -> void:
+	_finisher_lead.end_intro()
+	for fighter in fighters:
+		fighter.frozen = false
+		# Preserve the held sample so a held selection button cannot start an attack.
+		var last := fighter.input.current()
+		fighter.input = InputBuffer.new()
+		fighter.input.push(last)
+	_finisher_lead = null
+	hud.announce("")
+
+
 func _award_meter(attacker: Fighter, defender: Fighter, move: MoveData, result: Fighter.HitResult, damage: int) -> void:
+	if impact_rules:
+		if damage > 0 and result != Fighter.HitResult.BLOCKED:
+			defender.pressure_delay = 120
+			# Crush cashes in existing pressure and cannot unlock a stronger tier itself.
+			if move != attacker.crush_move:
+				defender.add_meter(damage * 3)
+		return
 	if not move.super_move and not move.input.begins_with("~"): # supers and their follow-ups
 		var rate := Fighter.METER_PER_DAMAGE_BLOCKED if result in [Fighter.HitResult.BLOCKED, Fighter.HitResult.ARMORED] else Fighter.METER_PER_DAMAGE_HIT
 		attacker.add_meter(roundi(move.damage * rate))
