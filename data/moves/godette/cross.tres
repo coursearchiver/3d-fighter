@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="MoveData" format=3]
+
+[ext_resource type="Script" path="res://scripts/fighter/move_data.gd" id="2"]
+
+[resource]
+script = ExtResource("2")
+name = "Step-in Cross"
+input = "6LP"
+animation = &"frank/cross"
+animation_impact = 0.28
+startup = 11
+active = 4
+recovery = 16
+damage = 83
+hit_level = 1
+hitbox_offset = Vector3(0, 1.22, -0.98)
+hitbox_radius = 0.26
+hitstun = 16
+focus_consume = true
+focus_damage = 0.25
+cancel_into = Array[String](["HP", "HK", "6HK", "2HK"])
+lunge = 4.0

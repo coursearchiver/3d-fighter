@@ -154,6 +154,7 @@ var _block_dir := 4
 var _block_level: MoveData.HitLevel = MoveData.HitLevel.MID
 ## Projectile already rolled for (instance id) and whether to jump it.
 var _rolled_projectile := 0
+var _fe0_controls := false
 var _moves: Dictionary = {} # input string -> MoveData, filled by attach()
 ## The attached character's personality (DEFAULT_PERSONALITY until attach()).
 var personality: Dictionary = DEFAULT_PERSONALITY
@@ -423,7 +424,7 @@ func _react(fighter: Fighter, seen: Dictionary, dist: float) -> void:
 ## Highs whiff over a crouching target, so crouchers get a mid or a low. A full meter
 ## goes into the super when it reaches.
 func _punish(fighter: Fighter, dist: float, target_crouching: bool) -> void:
-	var super_move := _special_with(func(m: MoveData) -> bool: return m.super_move)
+	var super_move := _move("4HK") if _fe0_controls else _special_with(func(m: MoveData) -> bool: return m.super_move)
 	var launcher := _move("2HP")
 	var rush := _special_with(func(m: MoveData) -> bool: return (m.travel > 0.0 or m.lunge > 0.0) and m.rise == 0.0 and not m.super_move)
 	if super_move and fighter.meter >= Fighter.MAX_METER and dist <= reach(super_move) and _rng.randf() < 0.8:
@@ -588,6 +589,11 @@ func _queue_string() -> void:
 ## Inputs a motion special: one tick per direction, the button with the last one.
 func _queue_special(move: MoveData, recover := true) -> void:
 	var motion := move.motion()
+	if motion.is_empty():
+		var command := move.input
+		var direction := int(command[0]) if command[0].is_valid_int() else InputBuffer.NEUTRAL
+		_queue_press(InputBuffer.BUTTON_NAMES.find_key(command.right(2)), direction)
+		return
 	var suffix := move.input.substr(motion.length())
 	var button: int = HP if suffix == "P" else HK if suffix == "K" else InputBuffer.BUTTON_NAMES.find_key(suffix)
 	for i in motion.length():
@@ -752,12 +758,15 @@ func _queue_pressure(dist: float) -> void:
 
 
 func _queue_throw() -> void:
-	_plan.append([5, LP | LK, 1])
+	_plan.append([5, LK if _fe0_controls else LP | LK, 1])
 	_plan.append([5, 0, 2])
 
 
 func _queue_sidestep() -> void:
-	_plan.append([2 if _rng.randf() < 0.5 else 5, SIDESTEP, 1])
+	if _fe0_controls:
+		_plan.append_array([[2, 0, 1], [5, 0, 1], [2, 0, 1]])
+	else:
+		_plan.append([2 if _rng.randf() < 0.5 else 5, SIDESTEP, 1])
 	_plan.append([5, 0, 14])
 
 
@@ -783,6 +792,7 @@ func _move(input: String) -> MoveData:
 
 ## Called once the fighter is known, to index its moves.
 func attach(fighter: Fighter) -> void:
+	_fe0_controls = fighter.data.fe0_controls
 	_moves.clear()
 	for move in fighter.data.moves:
 		_moves[move.input] = move

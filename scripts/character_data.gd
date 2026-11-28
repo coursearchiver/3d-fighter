@@ -13,6 +13,10 @@ extends Resource
 @export var portrait: Texture2D
 ## Rigged glTF body (Quaternius UAL skeleton). Null = graybox capsule.
 @export var model_scene: PackedScene
+## Frank animations baked onto this avatar's humanoid skeleton.
+@export var frank_animations: AnimationLibrary
+## Four-button layout: light, heavy, grab, and meter special.
+@export var fe0_controls: bool = false
 ## Extra skinned pieces (hair, beard) rigged to the same skeleton.
 @export var hair_scenes: Array[PackedScene] = []
 ## Optional skin texture variant replacing the body's base color.

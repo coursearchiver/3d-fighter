@@ -9,6 +9,17 @@ const LIBRARIES := {
 	&"ual2": preload("res://assets/animations/UAL2_Standard.glb"),
 	&"fight": preload("res://assets/animations/fight_anims.res"),
 }
+const FRANK_CLIPS := {
+	&"ual1/Jump_Start": &"frank/jump",
+	&"ual1/Jump_Land": &"frank/land",
+	&"ual1/Hit_Head": &"frank/hit_high",
+	&"ual1/Hit_Chest": &"frank/hit_mid",
+	&"ual2/Hit_Knockback": &"frank/knockback",
+	&"ual2/LayToIdle": &"frank/getup",
+	&"ual2/Idle_FoldArms": &"frank/guard",
+	&"fight/reversal_throw": &"frank/throw",
+	&"fight/reversed": &"frank/thrown",
+}
 const BLEND_TIME := 0.08
 ## Outfit fabrics: weave normal map, roughness map ("" = flat roughness), UV tiling,
 ## roughness (multiplies the map) and specular. Cloth is matte: full roughness from the
@@ -185,6 +196,19 @@ func build(data: CharacterData, alt: bool = false) -> void:
 	body.rotation.y = PI
 	scale = Vector3.ONE * data.model_scale
 
+	if data.frank_animations:
+		skeleton = body.find_child("GeneralSkeleton", true, false) as Skeleton3D
+		_setup_vrm_materials(body)
+		for bone_name: String in ["LeftFoot", "RightFoot", "LeftToes", "RightToes"]:
+			var foot := skeleton.find_bone(bone_name)
+			_contacts[foot] = skeleton.get_bone_global_rest(foot).origin.y
+		player = AnimationPlayer.new()
+		body.add_child(player)
+		player.root_node = player.get_path_to(body)
+		player.add_animation_library(&"frank", data.frank_animations)
+		player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		return
+
 	skeleton = body.find_child("Skeleton3D") as Skeleton3D
 	for mesh: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
 		_use_face_piece(mesh, data.model_scene.resource_path, data.model_scene.resource_path)
@@ -213,6 +237,24 @@ func build(data: CharacterData, alt: bool = false) -> void:
 	_keep_materials("%s/%s/%s" % [data.id, alt, realistic])
 
 
+## The existing arenas are lit for PBR. Scale MToon colors per model to retain
+## texture detail under the ring's high-energy spotlights.
+func _setup_vrm_materials(body: Node3D) -> void:
+	var copies := {}
+	for mesh: MeshInstance3D in body.find_children("*", "MeshInstance3D", true, false):
+		for surface in mesh.get_surface_override_material_count():
+			var material := mesh.get_active_material(surface) as ShaderMaterial
+			if not material or material.get_shader_parameter(&"_Color") is not Color:
+				continue
+			if not copies.has(material):
+				var copy := material.duplicate() as ShaderMaterial
+				for parameter: StringName in [&"_Color", &"_ShadeColor", &"_RimColor", &"_EmissionColor"]:
+					var color: Color = copy.get_shader_parameter(parameter)
+					copy.set_shader_parameter(parameter, color.darkened(0.36))
+				copies[material] = copy
+			mesh.set_surface_override_material(surface, copies[material])
+
+
 ## Hands one copy of this look's materials to GameState to hold, so their shaders survive
 ## scene changes (GameState.keep_materials). Tools run without the autoload.
 func _keep_materials(key: String) -> void:
@@ -228,13 +270,22 @@ func _keep_materials(key: String) -> void:
 	game_state.keep_materials("fighter/" + key, materials)
 
 
+func _resolve_clip(clip: StringName) -> StringName:
+	if not player.has_animation_library(&"frank") or clip.begins_with("frank/"):
+		return clip
+	var mapped: StringName = FRANK_CLIPS.get(clip, &"frank/" + clip.get_file())
+	return mapped if player.has_animation(mapped) else &"frank/guard"
+
+
 func clip_length(clip: StringName) -> float:
+	clip = _resolve_clip(clip)
 	return player.get_animation(clip).length if player.has_animation(clip) else 1.0
 
 
 ## Shows `clip`. With time >= 0 the clip is posed at that exact time (timed clips such as
 ## attacks); otherwise it free-runs at `speed` (loops such as idle and walk).
 func show_clip(clip: StringName, time: float, speed: float, delta: float) -> void:
+	clip = _resolve_clip(clip)
 	if not player.has_animation(clip):
 		push_warning("Missing animation clip: %s" % clip)
 		return

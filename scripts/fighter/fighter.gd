@@ -128,6 +128,7 @@ const MULTI_HIT_KNOCKBACK := 0.6
 const BUFFER_WINDOW := 6 # ticks an attack press stays buffered
 const DOUBLE_TAP_WINDOW := 14
 ## Checked heaviest first so a mash of several buttons picks the stronger move.
+const SPIRIT_COST := int(MAX_METER * 0.5)
 const ATTACK_BUTTONS := [InputBuffer.HK, InputBuffer.HP, InputBuffer.LK, InputBuffer.LP]
 const NEUTRAL_STATES := [State.IDLE, State.WALK_FWD, State.WALK_BACK, State.CROUCH]
 const BLOCKING_STATES := [State.IDLE, State.WALK_FWD, State.WALK_BACK, State.CROUCH, State.BLOCKSTUN]
@@ -440,7 +441,8 @@ func tick() -> void:
 func _tick_neutral() -> void:
 	face_opponent()
 	if _throw_pressed():
-		input.consume(InputBuffer.LP)
+		if not data.fe0_controls:
+			input.consume(InputBuffer.LP)
 		input.consume(InputBuffer.LK)
 		velocity = Vector3.ZERO
 		throw_grab_frame = -1
@@ -450,7 +452,15 @@ func _tick_neutral() -> void:
 		return
 	if input.pressed_within(InputBuffer.SIDESTEP, BUFFER_WINDOW):
 		input.consume(InputBuffer.SIDESTEP)
-		_start_sidestep(input.dir() <= 3)
+		if data.fe0_controls:
+			if focus == 0 and meter >= SPIRIT_COST:
+				add_meter(-SPIRIT_COST)
+				_set_focus(1)
+		else:
+			_start_sidestep(input.dir() <= 3)
+			return
+	if data.fe0_controls and input.double_tapped(2, DOUBLE_TAP_WINDOW):
+		_start_sidestep(true)
 		return
 	if input.double_tapped(6, DOUBLE_TAP_WINDOW):
 		_set_state(State.DASH)
@@ -561,6 +571,9 @@ func _try_attack(cancel_only: bool) -> bool:
 		var move := _find_move(button, dir, airborne)
 		if move == null or (cancel_only and move.input not in current_move.cancel_into):
 			continue
+		if meter < move.meter_cost or (move.super_move and (meter < MAX_METER or airborne)):
+			input.consume(button)
+			continue
 		input.consume(button)
 		_start_move(move, airborne)
 		return true
@@ -577,7 +590,7 @@ func _try_special(cancel_only: bool) -> bool:
 		var move: MoveData = special[0]
 		if cancel_only and current_move.is_special() and not move.super_move:
 			continue
-		if move.super_move and meter < MAX_METER:
+		if meter < move.meter_cost or (move.super_move and meter < MAX_METER):
 			continue
 		if move.projectile_speed > 0.0 and projectile != null:
 			continue
@@ -631,6 +644,8 @@ func _start_move(move: MoveData, airborne: bool, carried_focus := -1) -> void:
 	if move.super_move:
 		add_meter(-MAX_METER)
 		super_started.emit(self, move)
+	elif move.meter_cost > 0:
+		add_meter(-move.meter_cost)
 	elif move.is_special():
 		add_meter(METER_PER_SPECIAL)
 	attack_started.emit(move)
@@ -1077,6 +1092,8 @@ func _release_from_throw(attacker: Fighter) -> void:
 
 
 func _throw_pressed() -> bool:
+	if data.fe0_controls:
+		return input.pressed_within(InputBuffer.LK, THROW_INPUT_WINDOW)
 	return input.pressed_within(InputBuffer.LP, THROW_INPUT_WINDOW) \
 			and input.pressed_within(InputBuffer.LK, THROW_INPUT_WINDOW)
 
@@ -1294,6 +1311,8 @@ func _animation_request(frozen: bool) -> Array:
 		State.WALK_FWD:
 			return [&"fight/walk_guard", -1.0, data.walk_speed / 1.5]
 		State.WALK_BACK:
+			if data.frank_animations:
+				return [&"frank/walk_back", -1.0, data.back_walk_speed / 1.5]
 			return [&"fight/walk_guard", -1.0, -data.back_walk_speed / 1.5]
 		State.CROUCH:
 			return [&"fight/crouch_guard", -1.0, 1.0]
@@ -1304,8 +1323,13 @@ func _animation_request(frozen: bool) -> Array:
 		State.LANDING:
 			return [&"ual1/Jump_Land", 0.05 + t, 1.0]
 		State.DASH, State.SIDESTEP:
+			if data.frank_animations:
+				var clip := &"frank/dash" if state == State.DASH else &"frank/sidestep"
+				return [clip, t, 1.0]
 			return [&"fight/walk_guard", -1.0, 2.5]
 		State.BACKDASH:
+			if data.frank_animations:
+				return [&"frank/backdash", t, 1.0]
 			return [&"fight/walk_guard", -1.0, -2.5]
 		State.ATTACK:
 			return [current_move.animation, _attack_clip_time(f), 1.0]

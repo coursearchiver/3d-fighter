@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="MoveData" format=3]
+
+[ext_resource type="Script" path="res://scripts/fighter/move_data.gd" id="2"]
+
+[resource]
+script = ExtResource("2")
+name = "Low Body Punch"
+input = "2LP"
+animation = &"frank/low"
+animation_impact = 0.23
+startup = 8
+active = 4
+recovery = 15
+damage = 55
+hit_level = 2
+hitbox_offset = Vector3(0, 0.65, -0.78)
+hitbox_radius = 0.24
+hitstun = 16
+focus_consume = true
+focus_damage = 0.25
+cancel_into = Array[String](["2HP", "HK", "6HK", "2HK"])

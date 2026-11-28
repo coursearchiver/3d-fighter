@@ -372,6 +372,7 @@ func _initialize() -> void:
 	await rollback_tests()
 	await net_tests()
 	await server_tests()
+	await fe0_tests()
 
 	if had_settings:
 		var f := FileAccess.open(settings_file, FileAccess.WRITE)
@@ -385,6 +386,84 @@ func _initialize() -> void:
 	check("no script errors during the run", errors.count == 0, "%d, first: %s" % [errors.count, errors.first])
 	print("\n%d failure(s)" % fails)
 	quit(1 if fails else 0)
+
+func fe0_tests() -> void:
+	var gs := root.get_node("GameState")
+	var godette := load("res://data/characters/godette.tres") as CharacterData
+	check("FE0: Godette appears on the roster", godette in gs.roster)
+	gs.player_character = godette
+	gs.p2_character = godette
+	gs.mode = gs.Mode.VERSUS
+	change_scene_to_file("res://scenes/fight.tscn")
+	await process_frame
+	await process_frame
+	m = current_scene
+	m.set_physics_process(false)
+	p1 = m.fighters[0]
+	p2 = m.fighters[1]
+	p1.controller = ctl
+	var idle := DummyController.Mode.STAND
+	reset(idle)
+	check("FE0: Frank guard and attacks animate the VRM skeleton",
+		p1.model.skeleton.name == &"GeneralSkeleton"
+		and p1.model.player.has_animation(&"frank/guard")
+		and p1.model.player.has_animation(&"frank/jab"))
+	approach(1.0)
+	press(InputBuffer.LP)
+	step(15)
+	check("FE0: Square lands a Frank jab", p2.health == p2.data.max_health - dmg(p1, "LP"))
+	reset(idle)
+	approach(1.0)
+	press(InputBuffer.HP)
+	step(30)
+	check("FE0: Triangle lands a Frank kick", p2.health == p2.data.max_health - dmg(p1, "HP"))
+	reset(idle)
+	approach(1.0)
+	p2.controller = ctl2
+	ctl2.dir = 4
+	press(InputBuffer.LP)
+	step(15)
+	check("FE0: holding back blocks a mid", p2.health == p2.data.max_health and p2.state == Fighter.State.BLOCKSTUN)
+	reset(idle)
+	approach(0.8)
+	press(InputBuffer.LK)
+	for i in 20:
+		if p2.state == Fighter.State.THROWN:
+			break
+		step()
+	check("FE0: Cross grabs without a second button", p2.state == Fighter.State.THROWN)
+	p2.controller = ctl2
+	ctl2.dir = 5
+	ctl2.buttons = InputBuffer.LK
+	step()
+	check("FE0: Cross also escapes the grab", p2.state == Fighter.State.TECH)
+	reset(idle)
+	p1.meter = 0
+	press(InputBuffer.HK, 4)
+	check("FE0: back + Circle requires a full meter", p1.current_move == null and p1.meter == 0)
+	p1.add_meter(Fighter.MAX_METER)
+	press(InputBuffer.HK, 4)
+	check("FE0: an early Circle press cannot spend newly earned meter", p1.current_move == null)
+	step()
+	press(InputBuffer.HK, 4)
+	check("FE0: back + Circle starts Fury Strike and spends full meter",
+		p1.current_move == p1._move_for_input("4HK") and p1.meter == 0)
+	for command: Array in [["HK", 5, 200], ["6HK", 6, 350], ["2HK", 2, 650]]:
+		reset(idle)
+		p1.meter = 750
+		press(InputBuffer.HK, command[1])
+		check("FE0: %s selects its meter tier" % command[0],
+			p1.current_move == p1._move_for_input(command[0]) and p1.meter == 750 - command[2])
+	reset(idle)
+	p1.meter = Fighter.SPIRIT_COST
+	approach(1.0)
+	press(InputBuffer.SIDESTEP)
+	check("FE0: R spends half meter and arms Spirit", p1.meter == 0 and p1.focus == 1)
+	press(InputBuffer.LP)
+	step(15)
+	check("FE0: Spirit boosts and is consumed by the next strike",
+		p1.focus == 0 and p2.health == p2.data.max_health - roundi(dmg(p1, "LP") * 1.25))
+
 
 func ai_tests() -> void:
 	var D := DummyController.Mode
@@ -750,6 +829,8 @@ func trial_tests(tm: TrainingMode) -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(TrainingMode.trials_path))
 
 	for c: CharacterData in gs.roster:
+		if c.fe0_controls:
+			continue # The VRM movesets use the free training mode.
 		var bad := []
 		var corner := false
 		for t: Dictionary in c.combo_trials:
@@ -1361,14 +1442,16 @@ func polish_tests() -> void:
 	p1 = m.fighters[0]; p2 = m.fighters[1]
 	p1.controller = ctl
 
-	# Every fighter has special, super and K.O. shouts.
+	# The voiced roster has special, super and K.O. takes.
 	var missing := []
 	for c in gs.roster:
+		if c.fe0_controls:
+			continue
 		for kind in ["special", "super", "ko"]:
 			audio.shout(c.id, kind, -80.0)
 			if (audio._shouts["%s_%s" % [c.id, kind]] as Array).is_empty():
 				missing.append("%s_%s" % [c.id, kind])
-	check("Shouts: every fighter has special / super / K.O. takes", missing.is_empty(), str(missing))
+	check("Shouts: voiced fighters have special / super / K.O. takes", missing.is_empty(), str(missing))
 
 	# Walk forward, release, then 623: the 6 starts a dash that turns into the special.
 	reset(DummyController.Mode.STAND); approach(1.0)
@@ -2553,10 +2636,11 @@ func intro_tests() -> void:
 	var ids: Array = gs.roster.map(func(c: CharacterData) -> String: return String(c.id))
 	var problems := []
 	for c: CharacterData in gs.roster:
-		var clip := String(c.intro_animation).trim_prefix("fight/")
-		if c.intro_animation == &"" or not library.has_animation(clip):
+		var clip := String(c.intro_animation).get_file()
+		var intro_library := c.frank_animations if c.frank_animations else library
+		if c.intro_animation == &"" or not intro_library.has_animation(clip):
 			problems.append("%s: no intro clip" % c.id)
-		elif library.get_animation(clip).length > FightIntro.SHOT_SECONDS:
+		elif intro_library.get_animation(clip).length > FightIntro.SHOT_SECONDS:
 			problems.append("%s: intro clip longer than its shot" % c.id)
 		if not FighterModel.EXPRESSIONS.has(c.intro_expression):
 			problems.append("%s: unknown expression" % c.id)
@@ -2646,11 +2730,14 @@ func presentation_tests() -> void:
 	var gs = root.get_node("GameState")
 	var missing := []
 	for character: CharacterData in gs.roster:
+		if character.frank_animations:
+			check("VRM cut-in has a portrait fallback: " + String(character.id), character.portrait != null)
+			continue
 		for alt in [false, true]:
 			var path: String = FightHud.CUTIN_DIR + String(character.id) + ("_alt" if alt else "") + ".png"
 			if not ResourceLoader.exists(path):
 				missing.append(path.get_file())
-	check("Every fighter has a super cut-in, both looks", missing.is_empty(), "%s" % [missing])
+	check("Built-in fighters have a super cut-in, both looks", missing.is_empty(), "%s" % [missing])
 	reset(DummyController.Mode.STAND); step(4)
 	p1.add_meter(Fighter.MAX_METER)
 	motion("236236", InputBuffer.LP)
@@ -2853,7 +2940,7 @@ func mira_tests() -> void:
 	# anisotropic hair; off on the Low preset.
 	var settings: Node = root.get_node("Settings")
 	var kenji := gs.roster[0] as CharacterData
-	check("Every fighter uses realistic shading", kenji.id == &"kenji" and gs.roster.all(func(c: CharacterData) -> bool: return c.realistic_shading))
+	check("Built-in fighters use realistic shading, VRMs bring their own materials", kenji.id == &"kenji" and gs.roster.all(func(c: CharacterData) -> bool: return c.realistic_shading or c.frank_animations != null))
 	var shading := {}
 	for run: Array in [[kenji, settings.Graphics.HIGH], [mira, settings.Graphics.HIGH], [kenji, settings.Graphics.LOW]]:
 		settings.graphics = run[1]

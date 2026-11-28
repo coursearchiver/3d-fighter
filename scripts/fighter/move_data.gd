@@ -56,6 +56,8 @@ enum HitLevel { HIGH, MID, LOW, OVERHEAD }
 @export var low_profile: bool = false
 ## Spends a full super meter and starts with the super freeze.
 @export var super_move: bool = false
+## Meter spent on activation. Supers always cost a full bar.
+@export var meter_cost: int = 0
 ## Move started automatically when this one ends after connecting (hit or block).
 @export var followup: String = ""
 ## Projectile fired on the first active frame instead of a body hitbox.

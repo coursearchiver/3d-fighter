@@ -274,7 +274,7 @@ func _build_score() -> void:
 ## a super never waits on a file).
 func prepare_cutin(index: int, character: CharacterData, alt: bool) -> void:
 	var path := CUTIN_DIR + String(character.id) + ("_alt" if alt else "") + ".png"
-	_cutins[index] = [load(path) if ResourceLoader.exists(path) else null, character.placeholder_color]
+	_cutins[index] = [load(path) if ResourceLoader.exists(path) else character.portrait, character.placeholder_color]
 
 
 func super_flash(player_index: int, move_name: String) -> void:
@@ -434,14 +434,20 @@ func _bind_meter(fighter: Fighter, side: int) -> void:
 	var bar := _meters[side]
 	bar.max_value = Fighter.MAX_METER
 	# Fighters with a power-up stance (Mira) also show their focus level as pips.
-	var has_focus := fighter.data.moves.any(func(move: MoveData) -> bool: return move.focus_gain > 0)
+	var has_focus := fighter.data.fe0_controls or fighter.data.moves.any(func(move: MoveData) -> bool: return move.focus_gain > 0)
 	var update := func(current: int, maximum: int) -> void:
 		bar.max_value = maximum
 		bar.value = current
 		var full := current >= maximum
 		(bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color = METER_FULL_COLOR if full else METER_COLOR
 		var text := "SUPER  ★ READY" if full else "SUPER"
-		if has_focus:
+		if fighter.data.fe0_controls:
+			text = "SPECIAL  ★ READY" if full else "SPECIAL"
+			if fighter.focus > 0:
+				text += "    SPIRIT ACTIVE"
+			elif current >= Fighter.SPIRIT_COST:
+				text += "    SPIRIT READY"
+		elif has_focus:
 			text += "    FOCUS " + "◆".repeat(fighter.focus) + "◇".repeat(Fighter.MAX_FOCUS - fighter.focus)
 		_meter_labels[side].text = text
 		_meter_labels[side].modulate = METER_FULL_COLOR if full else Color.WHITE
@@ -621,6 +627,16 @@ func _make_pip() -> Panel:
 
 func _move_list_text(character: CharacterData) -> String:
 	var lines := PackedStringArray(["%s - MOVE LIST" % character.display_name.to_upper(), ""])
+	if character.fe0_controls:
+		lines.append_array(["Square / X    Light", "Triangle / Y  Heavy", "Cross / A     Grab or escape",
+			"Circle / B    Special (direction selects meter tier)", "R / RB        Spirit (half meter, boosts next strike)",
+			"", "Hold back to guard. Down-back guards low.", "Double-tap forward/back to dash, down to evade.", ""])
+		for move in character.moves:
+			var command := move.input.replace("LP", "Light").replace("HP", "Heavy").replace("HK", "Special")
+			var cost := Fighter.MAX_METER if move.super_move else move.meter_cost
+			var meter_note := "  (%d%% meter)" % roundi(100.0 * cost / Fighter.MAX_METER) if cost > 0 else ""
+			lines.append("%-13s %-20s %s%s" % [notation(command), move.name, LEVEL_NAMES[move.hit_level], meter_note])
+		return "\n".join(lines)
 	for move in character.moves:
 		if not move.is_special() and not move.input.begins_with("~"):
 			lines.append("%-9s %-20s %s" % [move.input, move.name, LEVEL_NAMES[move.hit_level]])

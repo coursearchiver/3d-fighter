@@ -85,7 +85,10 @@ func _init(fighter_model: FighterModel, character: CharacterData, turntable: Nod
 
 
 func restart() -> void:
-	_steps = (ROUTINES.get(data.id, [["idle", 999.0]]) as Array).duplicate(true)
+	var default_routine := [["idle", 999.0]]
+	if data.frank_animations:
+		default_routine = [["idle", 1.0], ["move", "LP"], ["move", "HP"], ["idle", 0.8]]
+	_steps = (ROUTINES.get(data.id, default_routine) as Array).duplicate(true)
 	_index = 0
 	_focus = 0
 	_begin_step()

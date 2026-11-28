@@ -1,0 +1,40 @@
+[gd_resource type="Resource" script_class="CharacterData" format=3]
+
+[ext_resource type="Script" path="res://scripts/character_data.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/fighter/move_data.gd" id="2"]
+[ext_resource type="PackedScene" path="res://assets/characters/godette/Godette_vrm_v4.vrm" id="3"]
+[ext_resource type="AnimationLibrary" path="res://assets/characters/godette/frank_animations.res" id="4"]
+
+[ext_resource type="Texture2D" path="res://assets/ui/portraits/godette.jpg" id="5"]
+
+[ext_resource type="Resource" path="res://data/moves/godette/jab.tres" id="jab"]
+[ext_resource type="Resource" path="res://data/moves/godette/cross.tres" id="cross"]
+[ext_resource type="Resource" path="res://data/moves/godette/low.tres" id="low"]
+[ext_resource type="Resource" path="res://data/moves/godette/heavy.tres" id="heavy"]
+[ext_resource type="Resource" path="res://data/moves/godette/advance.tres" id="advance"]
+[ext_resource type="Resource" path="res://data/moves/godette/sweep.tres" id="sweep"]
+[ext_resource type="Resource" path="res://data/moves/godette/air_light.tres" id="air_light"]
+[ext_resource type="Resource" path="res://data/moves/godette/air_heavy.tres" id="air_heavy"]
+[ext_resource type="Resource" path="res://data/moves/godette/power_strike.tres" id="power_strike"]
+[ext_resource type="Resource" path="res://data/moves/godette/shoulder_rush.tres" id="shoulder_rush"]
+[ext_resource type="Resource" path="res://data/moves/godette/rising_kick.tres" id="rising_kick"]
+[ext_resource type="Resource" path="res://data/moves/godette/special.tres" id="special"]
+
+[resource]
+script = ExtResource("1")
+id = &"godette"
+display_name = "Godette"
+archetype = "Striker"
+description = "Light and heavy strikes, close-range grabs, and a meter-powered special."
+select_order = 9
+model_scene = ExtResource("3")
+frank_animations = ExtResource("4")
+fe0_controls = true
+portrait = ExtResource("5")
+intro_animation = &"frank/guard"
+intro_lines = PackedStringArray("Eyes on my feet.", "Come on. Keep up.")
+win_quotes = PackedStringArray("That one is mine.", "I had the opening.")
+model_scale = 1.3
+victory_animations = Array[StringName]([&"frank/victory"])
+placeholder_color = Color(0.31, 0.68, 0.76, 1)
+moves = Array[ExtResource("2")]([ExtResource("jab"), ExtResource("cross"), ExtResource("low"), ExtResource("heavy"), ExtResource("advance"), ExtResource("sweep"), ExtResource("air_light"), ExtResource("air_heavy"), ExtResource("power_strike"), ExtResource("shoulder_rush"), ExtResource("rising_kick"), ExtResource("special")])
