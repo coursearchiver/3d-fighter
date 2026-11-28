@@ -20,6 +20,8 @@ const FRANK_CLIPS := {
 	&"fight/reversal_throw": &"frank/throw",
 	&"fight/reversed": &"frank/thrown",
 }
+const ANIME_BODY := preload("res://assets/godot-anime-sdf-shader/shaders/body/anime_basic_shader.gdshader")
+const ANIME_OUTLINE := preload("res://assets/godot-anime-sdf-shader/shaders/outline/outline_dynamic_advanced.gdshader")
 const BLEND_TIME := 0.08
 ## Outfit fabrics: weave normal map, roughness map ("" = flat roughness), UV tiling,
 ## roughness (multiplies the map) and specular. Cloth is matte: full roughness from the
@@ -237,23 +239,59 @@ func build(data: CharacterData, alt: bool = false) -> void:
 	_keep_materials("%s/%s/%s" % [data.id, alt, realistic])
 
 
-## The existing arenas are lit for PBR. Scale MToon colors per model to retain
-## texture detail under the ring's high-energy spotlights.
+## Retain the VRM texture layers and swap opaque or cutout surfaces to anime shading.
 func _setup_vrm_materials(body: Node3D) -> void:
 	var copies := {}
 	for mesh: MeshInstance3D in body.find_children("*", "MeshInstance3D", true, false):
+		var outline := not String(mesh.name).begins_with("Face")
 		for surface in mesh.get_surface_override_material_count():
-			var material := mesh.get_active_material(surface) as ShaderMaterial
-			if not material or material.get_shader_parameter(&"_Color") is not Color:
-				continue
-			if not copies.has(material):
-				var copy := material.duplicate() as ShaderMaterial
-				for parameter: StringName in [&"_Color", &"_ShadeColor", &"_RimColor", &"_EmissionColor"]:
-					var color: Color = copy.get_shader_parameter(parameter)
-					copy.set_shader_parameter(parameter, color.darkened(0.36))
-				copies[material] = copy
-			mesh.set_surface_override_material(surface, copies[material])
+			var material := mesh.get_active_material(surface)
+			var key := [material, outline]
+			if not copies.has(key):
+				copies[key] = _anime_material(material, outline)
+			if copies[key]:
+				mesh.set_surface_override_material(surface, copies[key])
 
+
+func _anime_material(material: Material, outline: bool) -> ShaderMaterial:
+	var texture: Texture2D
+	var tint := Color.WHITE
+	var cutoff := 0.0
+	var uv_transform := Vector4(1.0, 1.0, 0.0, 0.0)
+	if material is ShaderMaterial:
+		var shader_path: String = material.shader.resource_path.get_file()
+		# Eye highlights, lashes and brows must keep their original blend order.
+		if not shader_path.begins_with("mtoon") or shader_path.begins_with("mtoon_trans"):
+			return null
+		texture = material.get_shader_parameter(&"_MainTex")
+		tint = material.get_shader_parameter(&"_Color")
+		uv_transform = material.get_shader_parameter(&"_MainTex_ST")
+		if shader_path.begins_with("mtoon_cutout"):
+			cutoff = material.get_shader_parameter(&"_Cutoff")
+	elif material is BaseMaterial3D and material.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+		texture = material.albedo_texture
+		tint = material.albedo_color
+	else:
+		return null
+
+	var cel := ShaderMaterial.new()
+	cel.shader = ANIME_BODY
+	cel.set_shader_parameter(&"albedo_texture", texture)
+	cel.set_shader_parameter(&"albedo_tint", tint)
+	cel.set_shader_parameter(&"albedo_uv_transform", uv_transform)
+	cel.set_shader_parameter(&"alpha_cutoff", cutoff)
+	if outline:
+		var ink := ShaderMaterial.new()
+		ink.shader = ANIME_OUTLINE
+		ink.set_shader_parameter(&"albedo_texture", texture)
+		ink.set_shader_parameter(&"albedo_uv_transform", uv_transform)
+		ink.set_shader_parameter(&"alpha_scissor_threshold", maxf(cutoff, 0.01))
+		ink.set_shader_parameter(&"thickness", 0.18)
+		ink.set_shader_parameter(&"thickness_max_distance", 7.0)
+		ink.set_shader_parameter(&"depth_fade_distance", 6.0)
+		ink.set_shader_parameter(&"outline_color", Color(0.033, 0.024, 0.046))
+		cel.next_pass = ink
+	return cel
 
 ## Hands one copy of this look's materials to GameState to hold, so their shaders survive
 ## scene changes (GameState.keep_materials). Tools run without the autoload.
